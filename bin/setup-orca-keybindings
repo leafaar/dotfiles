@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Merge orca/keybindings.json into Orca's user keybindings.
+# Keys in the dotfiles file win. Other user overrides stay.
+
+set -euo pipefail
+
+DOTFILES_DIR=${DOTFILES_DIR:-$(cd "$(dirname "$0")/.." && pwd)}
+MANAGED=$DOTFILES_DIR/orca/keybindings.json
+ORCA_USER_DIR=${ORCA_USER_DIR:-$HOME/.orca}
+INSTALLED=$ORCA_USER_DIR/keybindings.json
+
+if [[ ! -f $MANAGED ]]; then
+    echo "skip: orca/keybindings.json not found"
+    exit 0
+fi
+command -v jq >/dev/null 2>&1 || { echo "ERROR: jq is required for Orca keybindings" >&2; exit 1; }
+jq -e 'type == "object"' "$MANAGED" >/dev/null || { echo "ERROR: $MANAGED must be a JSON object" >&2; exit 1; }
+
+mkdir -p "$ORCA_USER_DIR"
+CURRENT=$MANAGED
+if [[ -e $INSTALLED ]]; then
+    jq -e 'type == "object"' "$INSTALLED" >/dev/null || { echo "ERROR: $INSTALLED must be a JSON object" >&2; exit 1; }
+    CURRENT=$INSTALLED
+fi
+
+TEMP=$(mktemp "$ORCA_USER_DIR/keybindings.json.XXXXXX")
+trap 'rm -f "$TEMP"' EXIT
+jq --slurpfile managed "$MANAGED" '
+    .version = ($managed[0].version // 1)
+    | .keybindings = ((.keybindings // {}) + ($managed[0].keybindings // {}))
+    | .platforms = reduce (($managed[0].platforms // {}) | keys[]) as $platform (
+        (.platforms // {});
+        .[$platform] = ((.[$platform] // {}) + ($managed[0].platforms[$platform] // {}))
+      )
+' "$CURRENT" > "$TEMP"
+chmod 600 "$TEMP"
+mv "$TEMP" "$INSTALLED"
+trap - EXIT
+echo "Merged Orca keybindings into $INSTALLED"

@@ -1,0 +1,4 @@
+# One MCP server per line: <name> <url>. Setup adds each one to Claude (user scope) and Codex.
+# The image already manages grafana, so do not list it here.
+linear https://mcp.linear.app/mcp
+gitbook https://docs.triton.one/~gitbook/mcp

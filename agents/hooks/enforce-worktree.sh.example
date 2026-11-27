@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Claude PreToolUse hook: deny edits in a primary checkout under /workspaces.
+# Edits inside a git worktree pass. Installed to $CLAUDE_CONFIG_DIR/hooks/.
+
+set -u
+
+payload=$(cat)
+cwd=$(jq -r '.cwd // empty' <<<"$payload")
+if [[ -z "$cwd" ]]; then
+    cwd=$PWD
+fi
+
+paths=$(jq -r '
+    [
+        .tool_input.file_path?,
+        .tool_input.path?,
+        .tool_input.notebook_path?,
+        .tool_input.edits[]?.file_path?
+    ] | .[] | select(type == "string" and length > 0)
+' <<<"$payload")
+
+patch=$(jq -r '.tool_input.command // empty' <<<"$payload")
+if [[ -n "$patch" ]]; then
+    patch_paths=$(sed -nE \
+        -e 's/^\*\*\* (Add|Update|Delete) File: (.*)$/\2/p' \
+        -e 's@^(---|\+\+\+) [ab]/(.*)$@\2@p' <<<"$patch")
+    paths=$(printf '%s\n%s\n' "$paths" "$patch_paths")
+fi
+
+deny_reason='Edits to a repo primary checkout under /workspaces are blocked. Create a worktree first: git worktree add /workspaces/<branch> -b <branch>, then edit there so the main checkout stays clean.'
+
+while IFS= read -r candidate; do
+    [[ -n "$candidate" && "$candidate" != "/dev/null" ]] || continue
+    if [[ "$candidate" != /* ]]; then
+        candidate="$cwd/$candidate"
+    fi
+    candidate=$(realpath -m "$candidate")
+    [[ "$candidate" == /workspaces/* ]] || continue
+
+    probe=$(dirname "$candidate")
+    while [[ ! -d "$probe" && "$probe" != "/" ]]; do
+        probe=$(dirname "$probe")
+    done
+    git_dir=$(git -C "$probe" rev-parse --absolute-git-dir 2>/dev/null) || continue
+    [[ "$git_dir" == */worktrees/* ]] && continue
+
+    jq -nc --arg reason "$deny_reason" '{
+        hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: $reason
+        }
+    }'
+    exit 0
+done <<<"$paths"
+
+exit 0

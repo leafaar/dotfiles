@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Add the personal agent layer on top of the company and repo layers.
+# It never writes /workspaces/AGENTS.md or $CODEX_HOME/AGENTS.md. See agents/README.md.
+
+set -uo pipefail
+
+DOTFILES_DIR=${DOTFILES_DIR:-$(cd "$(dirname "$0")/.." && pwd)}
+AGENTS_DIR=$DOTFILES_DIR/agents
+CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+CODEX_DIR=${CODEX_HOME:-$HOME/.codex}
+MCP_TIMEOUT=${MCP_TIMEOUT:-15}
+MARKER='<!-- managed by dotfiles: agents/instructions.md -->'
+FAILED=0
+
+# A copy, not a link: the source lives in $HOME, which Coder does not keep.
+install_claude_instructions() {
+    local source=$1 target=$CLAUDE_DIR/CLAUDE.md backup
+    mkdir -p "$CLAUDE_DIR"
+    if [[ -e $target || -L $target ]] && [[ "$(head -n 1 "$target" 2>/dev/null)" != "$MARKER" ]]; then
+        backup=$target.bak-$(date +%Y%m%d%H%M%S)
+        mv "$target" "$backup"
+        echo "Moved existing $target to $backup"
+    fi
+    { echo "$MARKER"; cat "$source"; } > "$target.tmp" && mv "$target.tmp" "$target"
+    echo "Installed personal instructions to $target"
+}
+
+install_codex_instructions() {
+    local source=$1 config=$CODEX_DIR/config.toml
+    mkdir -p "$CODEX_DIR"
+    [[ -e $config ]] || install -m 0600 /dev/null "$config"
+    "$DOTFILES_DIR/bin/merge-codex-instructions" "$config" "$source" &&
+        echo "Set developer_instructions in $config"
+}
+
+install_instructions() {
+    local source=$AGENTS_DIR/instructions.md
+    if [[ ! -f $source ]]; then
+        echo "skip: agents/instructions.md not found"
+        return 0
+    fi
+    install_claude_instructions "$source" || FAILED=1
+    install_codex_instructions "$source" || FAILED=1
+}
+
+install_codex_rules() {
+    local source=$AGENTS_DIR/codex.rules
+    if [[ ! -f $source ]]; then
+        echo "skip: agents/codex.rules not found"
+        return 0
+    fi
+    mkdir -p "$CODEX_DIR/rules"
+    install -m 0644 "$source" "$CODEX_DIR/rules/dotfiles.rules" &&
+        echo "Installed Codex rules to $CODEX_DIR/rules/dotfiles.rules"
+}
+
+install_claude_hooks() {
+    local hooks=("$AGENTS_DIR"/hooks/*.sh)
+    if [[ ! -e ${hooks[0]} ]]; then
+        echo "skip: agents/hooks/*.sh not found"
+        return 0
+    fi
+    mkdir -p "$CLAUDE_DIR/hooks"
+    install -m 0755 "${hooks[@]}" "$CLAUDE_DIR/hooks/" &&
+        echo "Installed Claude hooks: ${hooks[*]##*/}"
+}
+
+# Objects merge recursively and dotfiles values win. Arrays keep existing items and add new ones once.
+install_claude_settings() {
+    local source=$AGENTS_DIR/claude-settings.json target=$CLAUDE_DIR/settings.json current tmp
+    if [[ ! -f $source ]]; then
+        echo "skip: agents/claude-settings.json not found"
+        return 0
+    fi
+    jq -e 'type == "object"' "$source" >/dev/null || { echo "ERROR: $source must be a JSON object" >&2; return 1; }
+    mkdir -p "$CLAUDE_DIR"
+    current='{}'
+    if [[ -s $target ]] && jq -e 'type == "object"' "$target" >/dev/null 2>&1; then
+        current=$(cat "$target")
+    fi
+    tmp=$(mktemp "$CLAUDE_DIR/settings.json.XXXXXX")
+    if ! jq --slurpfile managed "$source" '
+        def merge($a; $b):
+            if ($a | type) == "object" and ($b | type) == "object" then
+                reduce ($b | keys_unsorted[]) as $k ($a; .[$k] = merge($a[$k]; $b[$k]))
+            elif ($a | type) == "array" and ($b | type) == "array" then
+                reduce $b[] as $item ($a; if any(.[]; . == $item) then . else . + [$item] end)
+            else $b end;
+        merge(.; $managed[0])
+    ' <<<"$current" > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if [[ -e $target ]]; then chmod --reference="$target" "$tmp"; else chmod 600 "$tmp"; fi
+    mv "$tmp" "$target"
+    echo "Merged Claude settings into $target"
+}
+
+# bwrap needs user namespaces. Without them, Codex can only run unsandboxed.
+codex_sandbox_mode() {
+    local probe_dir mode=danger-full-access
+    probe_dir=$(mktemp -d)
+    if command -v codex >/dev/null 2>&1 &&
+        CODEX_HOME=$CODEX_DIR timeout 30 codex sandbox -P :workspace -C "$probe_dir" -- true >/dev/null 2>&1; then
+        mode=workspace-write
+    fi
+    rmdir "$probe_dir"
+    echo "$mode"
+}
+
+install_codex_config() {
+    local source=$AGENTS_DIR/codex-config.toml config=$CODEX_DIR/config.toml mode=
+    if [[ ! -f $source ]]; then
+        echo "skip: agents/codex-config.toml not found"
+        return 0
+    fi
+    mkdir -p "$CODEX_DIR"
+    [[ -e $config ]] || install -m 0600 /dev/null "$config"
+    if ! grep -qE '^[[:space:]]*sandbox_mode[[:space:]]*=' "$source"; then
+        mode=$(codex_sandbox_mode)
+        [[ $mode == workspace-write ]] || echo "WARNING: bwrap cannot start here; Codex runs with sandbox_mode = $mode"
+    fi
+    "$DOTFILES_DIR/bin/merge-codex-config" "$config" "$source" ${mode:+"$mode"} &&
+        echo "Merged Codex config into $config${mode:+ (sandbox_mode = $mode)}"
+}
+
+ensure_claude_mcp() {
+    local name=$1 url=$2
+    if timeout "$MCP_TIMEOUT" claude mcp get "$name" 2>/dev/null | grep -qF "$url"; then
+        echo "$name MCP server already set in Claude"
+        return 0
+    fi
+    timeout "$MCP_TIMEOUT" claude mcp remove "$name" --scope user >/dev/null 2>&1 || true
+    if timeout "$MCP_TIMEOUT" claude mcp add --transport http --scope user "$name" "$url" >/dev/null; then
+        echo "$name MCP server added to Claude"
+    else
+        echo "WARNING: could not add $name MCP server to Claude"
+        return 1
+    fi
+}
+
+ensure_codex_mcp() {
+    local name=$1 url=$2
+    if timeout "$MCP_TIMEOUT" codex mcp get "$name" 2>/dev/null | grep -qF "$url"; then
+        echo "$name MCP server already set in Codex"
+        return 0
+    fi
+    timeout "$MCP_TIMEOUT" codex mcp remove "$name" >/dev/null 2>&1 || true
+    if timeout "$MCP_TIMEOUT" codex mcp add "$name" --url "$url" >/dev/null; then
+        echo "$name MCP server added to Codex"
+    else
+        echo "WARNING: could not add $name MCP server to Codex"
+        return 1
+    fi
+}
+
+install_mcp_servers() {
+    local source=$AGENTS_DIR/mcp-servers name url has_claude=0 has_codex=0
+    if [[ ! -f $source ]]; then
+        echo "skip: agents/mcp-servers not found"
+        return 0
+    fi
+    command -v claude >/dev/null 2>&1 && has_claude=1 || echo "WARNING: claude not on PATH, skipping its MCP servers"
+    command -v codex >/dev/null 2>&1 && has_codex=1 || echo "WARNING: codex not on PATH, skipping its MCP servers"
+
+    while read -r name url _; do
+        [[ -z $name || $name == \#* ]] && continue
+        [[ $has_claude == 1 ]] && { ensure_claude_mcp "$name" "$url" || FAILED=1; }
+        [[ $has_codex == 1 ]] && { ensure_codex_mcp "$name" "$url" || FAILED=1; }
+    done < "$source"
+}
+
+install_instructions
+install_claude_hooks || FAILED=1
+install_claude_settings || FAILED=1
+install_codex_config || FAILED=1
+install_codex_rules || FAILED=1
+install_mcp_servers
+exit "$FAILED"

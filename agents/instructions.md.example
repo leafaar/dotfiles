@@ -1,0 +1,15 @@
+# Personal Agent Instructions
+
+<!-- This is the personal layer. The agent also loads the company /workspaces/AGENTS.md and the repo AGENTS.md. -->
+<!-- Write only your own preferences here. Do not copy company or repo rules into this file. -->
+
+## Response style
+- Lead with the answer, then explain.
+- Be concise.
+
+## Environment
+- Preferred editor: <your editor>
+- For browser flows such as OAuth device codes, use `w3m <url>` in the terminal.
+
+## Workflow
+- Name branches after the Linear issue when one exists, for example `pla-123`.

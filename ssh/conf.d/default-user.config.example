@@ -1,0 +1,4 @@
+# Default SSH user for hosts that set no User earlier in ~/.ssh/config.
+# Replace <your-unix-user> with your account name on the servers.
+Host *
+  User <your-unix-user>

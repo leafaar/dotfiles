@@ -1,0 +1,13 @@
+# shellcheck shell=bash
+# Example aliases. Replace <you> with your Vault account prefix.
+# Your accounts are listed in rpcpool/terraform vault/users.
+
+# SSH helper from triton-ssh.sh.
+alias s='triton-ssh'
+
+# Vault / Nomad privilege escalation.
+# Each opens a subshell at that tier and revokes the token when it exits.
+alias vsa='vault-sudo.sh <you>-admin'
+alias vss='vault-sudo.sh <you>-super'
+alias nsa='nomad-sudo.sh <you>-admin'
+alias nss='nomad-sudo.sh <you>-super'

@@ -1,0 +1,8 @@
+# Keys merged into $CODEX_HOME/config.toml. All other keys stay.
+# Without sandbox_mode here, setup probes bwrap and picks workspace-write or danger-full-access.
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+
+[sandbox_workspace_write]
+writable_roots = ["/workspaces"]
+network_access = true

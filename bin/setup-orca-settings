@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Merge orca/settings.json into the settings of the active Orca profile.
+# Keys in the dotfiles file win. Orca reads them on its next start.
+
+set -euo pipefail
+
+DOTFILES_DIR=${DOTFILES_DIR:-$(cd "$(dirname "$0")/.." && pwd)}
+MANAGED=$DOTFILES_DIR/orca/settings.json
+
+if [[ ! -f $MANAGED ]]; then
+    echo "skip: orca/settings.json not found"
+    exit 0
+fi
+command -v jq >/dev/null 2>&1 || { echo "ERROR: jq is required for Orca settings" >&2; exit 1; }
+jq -e 'type == "object"' "$MANAGED" >/dev/null || { echo "ERROR: $MANAGED must be a JSON object" >&2; exit 1; }
+
+# The Coder Orca module keeps its state in /workspaces/.orca.
+if [[ -n ${ORCA_USER_DATA_PATH:-} ]]; then
+    ORCA_DATA=$ORCA_USER_DATA_PATH
+elif [[ -d /workspaces/.orca ]]; then
+    ORCA_DATA=/workspaces/.orca
+else
+    ORCA_DATA=${XDG_CONFIG_HOME:-$HOME/.config}/orca
+fi
+
+PROFILE_ID=local-default
+if [[ -r $ORCA_DATA/orca-profile-index.json ]]; then
+    ACTIVE=$(jq -r '.activeProfileId // empty' "$ORCA_DATA/orca-profile-index.json" 2>/dev/null || true)
+    [[ $ACTIVE =~ ^[A-Za-z0-9_-]+$ ]] && PROFILE_ID=$ACTIVE
+fi
+
+PROFILE_DATA=$ORCA_DATA/profiles/$PROFILE_ID/orca-data.json
+[[ -L $PROFILE_DATA ]] && PROFILE_DATA=$(readlink -f "$PROFILE_DATA")
+mkdir -p "$(dirname "$PROFILE_DATA")"
+if [[ -e $PROFILE_DATA ]]; then
+    jq -e 'type == "object"' "$PROFILE_DATA" >/dev/null || { echo "ERROR: $PROFILE_DATA must be a JSON object" >&2; exit 1; }
+else
+    install -m 0600 /dev/null "$PROFILE_DATA"
+    echo '{"schemaVersion":1,"settings":{}}' > "$PROFILE_DATA"
+fi
+
+TEMP=$(mktemp "$(dirname "$PROFILE_DATA")/orca-data.json.XXXXXX")
+trap 'rm -f "$TEMP"' EXIT
+jq --slurpfile managed "$MANAGED" '.settings = ((.settings // {}) + $managed[0])' "$PROFILE_DATA" > "$TEMP"
+chmod --reference="$PROFILE_DATA" "$TEMP"
+mv "$TEMP" "$PROFILE_DATA"
+trap - EXIT
+echo "Merged Orca settings into $PROFILE_DATA"

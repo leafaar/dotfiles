@@ -1,0 +1,10 @@
+# Example ~/.tmux.conf for Coder, Orca terminals and tmux on remote servers.
+# Coder uses Ctrl+A as the prefix. Elsewhere tmux keeps Ctrl+B. Remote servers keep Ctrl+B.
+# Ctrl+Space sends Ctrl+B to the remote tmux that triton-ssh attaches to.
+
+if-shell '[ -n "$CODER_WORKSPACE_ID" ]' 'set -g prefix C-a; bind-key C-a send-prefix' 'set -g prefix C-b; bind-key C-b send-prefix'
+bind-key -n C-Space send-keys C-b
+
+# Pass Escape to Neovim and agent TUIs without a delay.
+set -sg escape-time 10
+set -g mouse on

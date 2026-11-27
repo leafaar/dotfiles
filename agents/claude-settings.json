@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "defaultMode": "auto",
+    "additionalDirectories": [
+      "/workspaces"
+    ],
+    "deny": [
+      "Bash(nomad-sudo.sh *)",
+      "Bash(nomad-sudo *)",
+      "Bash(vault-sudo.sh *)",
+      "Bash(vault-sudo *)",
+      "Bash(nomad job run *)",
+      "Bash(nomad job stop *)",
+      "Bash(nomad job dispatch *)",
+      "Bash(nomad system gc *)",
+      "Bash(nomad node drain *)"
+    ]
+  }
+}

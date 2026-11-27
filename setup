@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Entry point. Coder and Codespaces run this after they clone the repo.
+# Each feature runs only when its file exists. Copy a *.example file to enable it.
+# Safe to run again: ~/.config/coderv2/dotfiles/setup
+# shellcheck disable=SC2317  # steps run indirectly through run_step
+
+set -uo pipefail
+
+DOTFILES_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export DOTFILES_DIR
+# Coder runs setup with a minimal PATH. The image puts claude and codex in ~/.local/bin.
+export PATH="$HOME/.local/bin:$PATH"
+# Coder does not source /etc/profile.d for setup. Take unset agent dirs from the image file.
+CONFIG_DIRS_FILE=${DOTFILES_CONFIG_DIRS_FILE:-/etc/profile.d/config-dirs.sh}
+for var in CLAUDE_CONFIG_DIR CODEX_HOME; do
+    [[ -n ${!var:-} ]] && continue
+    value=$(sed -nE "s|^export $var=([\"']?)(/[^\"'[:space:]\$\`#]+)\1[[:space:]]*(#.*)?\$|\2|p" "$CONFIG_DIRS_FILE" 2>/dev/null | tail -n 1)
+    [[ -n $value ]] && export "$var=$value"
+done
+unset var value CONFIG_DIRS_FILE
+FAILED=0
+
+echo >&2 "====================================================================="
+echo >&2 " Setting up dotfiles from $DOTFILES_DIR"
+echo >&2 " USER ${USER:-$(id -un)}  HOME $HOME"
+echo >&2 "====================================================================="
+
+# --- Background installs (example) ------------------------------------------
+# Start slow installs first so they overlap the config steps below.
+# Each job logs to its own file. The wait loop at the end reports failures.
+#
+# SETUP_LOG_DIR=$(mktemp -d)
+# JOB_NAMES=()
+# JOB_PIDS=()
+# run_bg() {
+#     local name=$1; shift
+#     ( set -e; "$@" ) > "$SETUP_LOG_DIR/$name.log" 2>&1 &
+#     JOB_NAMES+=("$name"); JOB_PIDS+=($!)
+# }
+#
+# run_bg my-tool bash -c 'curl -fsSL https://example.com/install.sh | bash'
+# Other startup scripts may hold the apt locks. See Troubleshooting in README.md.
+# run_bg my-packages sudo apt-get -o DPkg::Lock::Timeout=300 install -y <package>
+
+run_step() {
+    local name=$1; shift
+    if ! "$@"; then
+        echo "WARNING: step '$name' failed"
+        FAILED=1
+    fi
+}
+
+link_home_files() {
+    "$DOTFILES_DIR/bin/dotfiles" install
+}
+
+install_ssh_config() {
+    local configs=("$DOTFILES_DIR"/ssh/conf.d/*.config)
+    if [[ ! -e ${configs[0]} ]]; then
+        echo "skip: ssh/conf.d/*.config not found"
+        return 0
+    fi
+
+    local ssh_dir=$HOME/.ssh config=$HOME/.ssh/config
+    mkdir -p "$ssh_dir/conf.d"
+    chmod 700 "$ssh_dir" "$ssh_dir/conf.d"
+    install -m 0600 "${configs[@]}" "$ssh_dir/conf.d/"
+    [[ -f $config ]] || install -m 0600 /dev/null "$config"
+    # OpenSSH keeps the first value it reads, so the Include goes at the top.
+    if ! grep -qxF 'Include ~/.ssh/conf.d/*.config' "$config"; then
+        { echo 'Include ~/.ssh/conf.d/*.config'; cat "$config"; } > "$config.tmp" && mv "$config.tmp" "$config"
+        chmod 600 "$config"
+    fi
+    echo "Installed SSH config: ${configs[*]##*/}"
+}
+
+install_shell_functions() {
+    local files=("$DOTFILES_DIR"/shell/*.sh)
+    if [[ ! -e ${files[0]} ]]; then
+        echo "skip: shell/*.sh not found"
+        return 0
+    fi
+
+    local rc marker='# dotfiles: shell functions'
+    [[ -e $HOME/.bashrc ]] || touch "$HOME/.bashrc"
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+        [[ -f $rc ]] || continue
+        grep -qxF "$marker" "$rc" && continue
+        cat >> "$rc" <<EOF
+
+$marker
+for f in "$DOTFILES_DIR"/shell/*.sh; do [ -r "\$f" ] && . "\$f"; done; unset f
+EOF
+        echo "Added shell functions to $rc"
+    done
+}
+
+# Coder's signing module sets the signing key but not who I am.
+# Only this address maps to the leafaar GitHub account; another one once forced a history rewrite.
+set_git_identity() {
+    command -v git >/dev/null 2>&1 || { echo "skip: git not found"; return 0; }
+    [[ "$(git config --global user.name)" == leafaar ]] || git config --global user.name leafaar
+    [[ "$(git config --global user.email)" == yyyyrrzb@gmail.com ]] || git config --global user.email yyyyrrzb@gmail.com
+}
+
+# Repos pin their own toolchain in rust-toolchain.toml, so rustup alone is enough.
+# It goes on /workspaces, which survives a restart; shell/rust.sh exports the same paths.
+ensure_rustup() {
+    [[ -d /workspaces ]] || { echo "skip: /workspaces not found"; return 0; }
+    export RUSTUP_HOME=${RUSTUP_HOME:-/workspaces/.rustup} CARGO_HOME=${CARGO_HOME:-/workspaces/.cargo}
+    [[ -x $CARGO_HOME/bin/rustup ]] && return 0
+    curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs |
+        sh -s -- -y --no-modify-path --default-toolchain none --profile minimal &&
+        echo "Installed rustup to $CARGO_HOME"
+}
+
+run_step home-files link_home_files
+run_step git-identity set_git_identity
+run_step rustup ensure_rustup
+run_step agents "$DOTFILES_DIR/bin/setup-agent-config"
+run_step orca "$DOTFILES_DIR/bin/setup-orca-keybindings"
+run_step orca-settings "$DOTFILES_DIR/bin/setup-orca-settings"
+run_step ssh install_ssh_config
+run_step shell install_shell_functions
+
+# --- Wait for background installs (example) ---------------------------------
+# for i in "${!JOB_PIDS[@]}"; do
+#     if wait "${JOB_PIDS[$i]}"; then
+#         echo "[OK] ${JOB_NAMES[$i]}"
+#     else
+#         echo "WARNING: '${JOB_NAMES[$i]}' failed; see $SETUP_LOG_DIR/${JOB_NAMES[$i]}.log"
+#         FAILED=1
+#     fi
+# done
+
+exit "$FAILED"

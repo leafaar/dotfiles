@@ -1,0 +1,22 @@
+# Codex prefix rules, installed to $CODEX_HOME/rules/dotfiles.rules.
+# "prompt" asks for approval before the command runs. See agents/README.md.
+
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f", "--force-with-lease", "--delete", "-d", "--mirror"]],
+    decision = "prompt",
+    justification = "Rewrites or deletes a remote branch.",
+    match = [["git", "push", "--force", "origin", "main"]],
+    not_match = [["git", "push", "-u", "origin", "branch"]],
+)
+prefix_rule(
+    pattern = ["gh", "pr", ["ready", "merge"]],
+    decision = "prompt",
+    justification = "Leaving draft and merging are the human's decision.",
+    not_match = [["gh", "pr", "create", "--draft"]],
+)
+prefix_rule(
+    pattern = ["rm", ["-rf", "-fr", "-Rf", "-rF"]],
+    decision = "prompt",
+    justification = "Recursive forced delete.",
+    not_match = [["rm", "-f", "file"]],
+)

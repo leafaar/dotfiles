@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "keybindings": {},
+  "platforms": {
+    "darwin": {},
+    "linux": {
+      "worktree.quickOpen": [
+        "Ctrl+Alt+P"
+      ],
+      "worktree.palette": [
+        "Ctrl+Alt+J"
+      ],
+      "workspace.create": [
+        "Ctrl+Alt+N"
+      ],
+      "voice.dictation": [
+        "Ctrl+Alt+E"
+      ],
+      "sidebar.left.toggle": [
+        "Ctrl+Alt+B"
+      ],
+      "sidebar.right.toggle": [
+        "Ctrl+Alt+L"
+      ],
+      "tab.newTerminal": [
+        "Ctrl+Alt+T"
+      ],
+      "tab.close": [
+        "Ctrl+Alt+W"
+      ],
+      "terminal.copySelection": [
+        "Ctrl+Shift+C"
+      ],
+      "terminal.paste": [
+        "Ctrl+Shift+V",
+        "Shift+Insert"
+      ],
+      "terminal.search": [
+        "Ctrl+Shift+F"
+      ],
+      "terminal.clear": [
+        "Ctrl+Shift+K"
+      ],
+      "terminal.focusNextPane": [
+        "Alt+Shift+BracketRight"
+      ],
+      "terminal.focusPreviousPane": [
+        "Alt+Shift+BracketLeft"
+      ],
+      "terminal.closePane": [
+        "Ctrl+Shift+W"
+      ]
+    },
+    "win32": {}
+  }
+}

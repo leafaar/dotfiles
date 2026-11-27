@@ -1,0 +1,79 @@
+#!/bin/sh
+# Link every *.symlink file or directory under home/ into $HOME.
+# home/.config/foo.symlink becomes ~/.config/foo. Existing files are left alone.
+# shellcheck disable=SC2030,SC2031  # each command runs inside the read loop
+
+DOTFILES_DIR=${DOTFILES_DIR:-$(cd "$(dirname "$0")/.." && pwd)}
+SOURCE_DIR=$DOTFILES_DIR/home
+
+walk () {
+    COMMAND="$1"
+    [ -d "$SOURCE_DIR" ] || return 0
+
+    find "$SOURCE_DIR" -name '*.symlink' -print -prune | while read -r TARGET; do
+        BASE_REST=$(echo "$TARGET" | sed -e 's|^'"$SOURCE_DIR"'/||' -e 's|\.symlink$||')
+        LINK="$HOME/$BASE_REST"
+        LINK_DIR=$(dirname "$LINK")
+
+        $COMMAND
+    done
+}
+
+list () {
+    echo "$BASE_REST"
+    echo "  -> $TARGET"
+}
+
+install () {
+    if [ -h "$LINK" ]; then
+        return
+    fi
+
+    if [ -e "$LINK" ]; then
+        echo "[collide] $BASE_REST"
+        return
+    fi
+
+    echo "[link]    $BASE_REST"
+    mkdir -p "$LINK_DIR"
+    ln -s "$TARGET" "$LINK"
+}
+
+uninstall () {
+    if [ -h "$LINK" ]; then
+        echo "[unlink]  $BASE_REST"
+        rm "$LINK"
+        # Fails when the directory holds other files, which is fine.
+        rmdir "$LINK_DIR" >/dev/null 2>&1
+        return
+    fi
+
+    if [ -e "$LINK" ]; then
+        echo "[collide] $BASE_REST"
+    fi
+}
+
+clean () {
+    find "$HOME" -xdev -type l 2>/dev/null | while read -r LINK; do
+        TARGET=$(readlink "$LINK")
+        case "$TARGET" in
+            "$SOURCE_DIR"/*)
+                if [ ! -e "$TARGET" ]; then
+                    echo "[clean]   ${LINK#"$HOME"/}"
+                    rm "$LINK"
+                fi
+                ;;
+        esac
+    done
+}
+
+case "$1" in
+    list)      walk list;;
+    install)   walk install;;
+    uninstall) walk uninstall;;
+    clean)     clean;;
+    *)
+        echo "Usage: dotfiles install|uninstall|list|clean"
+        exit 1
+        ;;
+esac
