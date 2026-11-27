@@ -95,8 +95,7 @@ EOF
     done
 }
 
-# Coder's signing module sets the signing key but not who I am.
-# Only this address maps to the leafaar GitHub account; another one once forced a history rewrite.
+# Coder's signing module sets the signing key but not the author.
 set_git_identity() {
     command -v git >/dev/null 2>&1 || { echo "skip: git not found"; return 0; }
     [[ "$(git config --global user.name)" == leafaar ]] || git config --global user.name leafaar
