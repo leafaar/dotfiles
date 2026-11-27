@@ -12,6 +12,15 @@
 - **When I ask for advice, recommend one option and say why.** Cite what established systems do (Firedancer, Aeron, LMAX…) when it applies; don't survey every option.
 - **Don't ask permission for inspection or tooling:** reading files, cargo commands, scratch scripts.
 
+## How to work on code
+
+- Load the `basic-stuff` skill before implementing a feature, refactor or fix, and for code review. For Rust, also use the Rust style skills (`rust-code-style`, `rust-practices`, `rust-patterns-and-errors`, `rust-docstring-convention`).
+- When a request is unclear or you would hesitate between designs, use `grilling`: ask me questions until we share the same understanding, then build.
+- Bug fixes start with a test that fails and shows the bug exists. Then fix it.
+- When you explain a bug, draw a small ASCII diagram over the test instead of a long explanation, and leave the diagram in the test for the next developer.
+- Before a PR merges, use `squash-branch-commit`: one detailed commit for the branch, with what was learned along the way in the body, so the git history is useful later.
+- Write the CHANGELOG entry in the same PR when the repo keeps one.
+
 ## Environment
 
 - This is a Coder workspace with no root. Only `/workspaces` and `/persistent` survive a restart; keep clones, build output and notes under `/workspaces`.
